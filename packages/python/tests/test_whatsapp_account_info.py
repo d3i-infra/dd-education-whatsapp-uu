@@ -90,6 +90,88 @@ class TestAccountSummary:
         assert as_dict(df) == {"Number of groups": 1}
         assert not errors
 
+    def test_platform_label_values_format(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/registration_information.json": {
+                "media": [],
+                "label_values": [
+                    {"label": "Phone number", "value": "x"},
+                    {"label": "Platform", "value": "Android"},
+                ],
+            },
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {"Platform name": "android"}
+        assert not errors
+
+    def test_platform_label_values_without_platform_entry_is_omitted(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/registration_information.json": {
+                "media": [],
+                "label_values": [{"label": "Phone number", "value": "x"}],
+            },
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {}
+        assert not errors
+
+    def test_platform_wa_registration_info_wins_over_label_values(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/registration_information.json": {
+                "wa_registration_info": {"platform": "iPhone 15"},
+                "label_values": [{"label": "Platform", "value": "Android"}],
+            },
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {"Platform name": "iphone"}
+
+    def test_platform_neither_layout_counts_an_error(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/registration_information.json": {"media": []},
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {}
+        assert dict(errors) == {"UnexpectedShape(registration_information.json)": 1}
+
+    def test_groups_label_values_format(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/groups.json": {
+                "media": [],
+                "label_values": [{"label": "a"}, {"label": "b"}, {"label": "c"}],
+            },
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {"Number of groups": 3}
+        assert not errors
+
+    def test_groups_empty_wa_groups_falls_back_to_label_values(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/groups.json": {
+                "wa_groups": [],
+                "label_values": [{"label": "a"}, {"label": "b"}],
+            },
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {"Number of groups": 2}
+        assert not errors
+
+    def test_groups_wa_groups_wins_over_label_values(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/groups.json": {
+                "wa_groups": [{"g": 1}],
+                "label_values": [{"label": "a"}, {"label": "b"}],
+            },
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {"Number of groups": 1}
+
+    def test_groups_empty_wa_groups_without_label_values_is_zero(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/groups.json": {"wa_groups": []},
+        }))
+        assert as_dict(wai.account_summary_to_df(reader, errors)) == {"Number of groups": 0}
+        assert not errors
+
+    def test_groups_neither_key_counts_an_error(self):
+        reader, errors = make_reader(make_zip({
+            "whatsapp_account_info/groups.json": {"media": []},
+        }))
+        assert "Number of groups" not in as_dict(wai.account_summary_to_df(reader, errors))
+        assert dict(errors) == {"UnexpectedShape(groups.json)": 1}
+
     def test_unexpected_shape_counts_an_error(self):
         reader, errors = make_reader(make_zip({
             "whatsapp_account_info/contacts.json": {"something_else": []},

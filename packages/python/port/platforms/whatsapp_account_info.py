@@ -62,29 +62,48 @@ DDP_CATEGORIES = [
 ]
 
 
-def _count_list(reader: ZipArchiveReader, errors: Counter, filename: str, key: str) -> int | None:
-    """Length of ``data[key]`` in *filename*; None when the file is absent
-    (expected, ADR-0024) or has an unexpected shape (counted in *errors*)."""
+def _count_list(reader: ZipArchiveReader, errors: Counter, filename: str, *keys: str) -> int | None:
+    """Length of the first non-empty ``data[key]`` list in *filename*, trying
+    *keys* in order (e.g. ``wa_groups``, then the newer ``label_values``
+    layout). 0 when the lists found are all empty; None when the file is
+    absent (expected, ADR-0024) or no key holds a list (counted in *errors*)."""
     result = reader.json(filename)
     if not result.found or not result.data:
         return None  # absent (ADR-0024) or unreadable: the reader already recorded any decode error
-    items = result.data.get(key) if isinstance(result.data, dict) else None
-    if not isinstance(items, list):
+    data = result.data if isinstance(result.data, dict) else {}
+    lists = [items for key in keys if isinstance(items := data.get(key), list)]
+    if not lists:
         errors[f"UnexpectedShape({filename})"] += 1
         return None
-    return len(items)
+    return next((len(items) for items in lists if items), 0)
 
 
 def _device_platform(reader: ZipArchiveReader, errors: Counter) -> str | None:
-    """``"iphone"`` / ``"android"`` from registration_information.json, else None."""
+    """``"iphone"`` / ``"android"`` from registration_information.json, else None.
+
+    Reads ``wa_registration_info.platform``, or in the newer layout the
+    ``label_values`` entry whose label is ``"Platform"``."""
     result = reader.json("registration_information.json")
     if not result.found or not result.data:
         return None  # absent (ADR-0024) or unreadable: the reader already recorded any decode error
-    info = result.data.get("wa_registration_info") if isinstance(result.data, dict) else None
-    if not isinstance(info, dict):
+    data = result.data if isinstance(result.data, dict) else {}
+    info = data.get("wa_registration_info")
+    label_values = data.get("label_values")
+    if isinstance(info, dict):
+        raw = info.get("platform", "")
+    elif isinstance(label_values, list):
+        raw = next(
+            (
+                item.get("value", "")
+                for item in label_values
+                if isinstance(item, dict) and str(item.get("label", "")).strip().lower() == "platform"
+            ),
+            "",
+        )
+    else:
         errors["UnexpectedShape(registration_information.json)"] += 1
         return None
-    platform = str(info.get("platform", "")).lower()
+    platform = str(raw).lower()
     if "iphone" in platform:
         return "iphone"
     if "android" in platform:
@@ -128,7 +147,7 @@ def account_summary_to_df(reader: ZipArchiveReader, errors: Counter) -> pd.DataF
     n_contacts = _count_list(reader, errors, "contacts.json", "wa_contacts")
     if n_contacts is not None:
         rows.append(("Number of contacts", n_contacts))
-    n_groups = _count_list(reader, errors, "groups.json", "wa_groups")
+    n_groups = _count_list(reader, errors, "groups.json", "wa_groups", "label_values")
     if n_groups is not None:
         rows.append(("Number of groups", n_groups))
     device = _device_platform(reader, errors)
